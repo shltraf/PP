@@ -1,0 +1,429 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>理解不能領域</title>
+<style>
+*{box-sizing:border-box}
+body{
+  margin:0;background:#08090d;color:#ddd;
+  font-family:Consolas,"Courier New",monospace;
+  overflow:hidden;user-select:none
+}
+#game{display:block;width:100vw;height:100vh}
+#ui{
+  position:fixed;inset:0;pointer-events:none;
+}
+#title{
+  position:absolute;top:25px;left:30px;
+  font-size:13px;letter-spacing:5px;color:#777
+}
+#status{
+  position:absolute;top:25px;right:30px;
+  font-size:12px;color:#777;text-align:right
+}
+#message{
+  position:absolute;left:50%;top:48%;
+  transform:translate(-50%,-50%);
+  font-size:clamp(16px,3vw,30px);
+  letter-spacing:5px;text-align:center;
+  color:#fff;opacity:0;transition:opacity .3s;
+  text-shadow:0 0 20px #fff;
+  white-space:pre-line
+}
+#bottom{
+  position:absolute;bottom:25px;left:30px;
+  color:#555;font-size:11px;letter-spacing:2px
+}
+#counter{
+  position:absolute;bottom:25px;right:30px;
+  color:#666;font-size:12px
+}
+#start{
+  position:fixed;inset:0;background:#08090d;
+  display:flex;align-items:center;justify-content:center;
+  flex-direction:column;z-index:10;
+  transition:opacity 1s
+}
+#start h1{
+  font-size:clamp(25px,5vw,55px);
+  font-weight:300;letter-spacing:12px;
+  color:#eee;margin-bottom:10px
+}
+#start p{font-size:10px;letter-spacing:4px;color:#555}
+#start button{
+  margin-top:65px;padding:15px 55px;
+  background:transparent;border:1px solid #444;
+  color:#aaa;letter-spacing:5px;cursor:pointer;
+  transition:.3s
+}
+#start button:hover{background:#eee;color:#000}
+#flash{
+  position:fixed;inset:0;background:white;
+  opacity:0;pointer-events:none;z-index:5
+}
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<div id="ui">
+  <div id="title">UNDEFINED / 00X</div>
+  <div id="status">---</div>
+  <div id="message"></div>
+  <div id="bottom">IT IS NOT A GAME.</div>
+  <div id="counter">0 : 0</div>
+</div>
+
+<div id="flash"></div>
+
+<div id="start">
+  <h1>理解不能領域</h1>
+  <p>AN EXPERIMENT WITHOUT A PURPOSE</p>
+  <button onclick="begin()">続行</button>
+  <p style="margin-top:35px">VERSION 0.00.∞</p>
+</div>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+const message=document.getElementById("message");
+const status=document.getElementById("status");
+const counter=document.getElementById("counter");
+const flash=document.getElementById("flash");
+
+let W,H;
+function resize(){
+  W=canvas.width=innerWidth*devicePixelRatio;
+  H=canvas.height=innerHeight*devicePixelRatio;
+  ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+  W=innerWidth;H=innerHeight;
+}
+onresize=resize;resize();
+
+let running=false;
+let frame=0;
+let level=1;
+let deaths=0;
+let score=0;
+let rotation=0;
+let lastRotation=0;
+let shake=0;
+let particles=[];
+let keys={};
+let objects=[];
+let enemies=[];
+let fragments=[];
+let mouse={x:0,y:0,down:false};
+let time=0;
+
+const player={
+ x:innerWidth/2,y:innerHeight/2,
+ vx:0,vy:0,r:8
+};
+
+const messages=[
+ "それではありません。",
+ "見られています。",
+ "なぜ動いたのですか？",
+ "順番が違います。",
+ "まだ始まっていません。",
+ "それはあなたのものではありません。",
+ "戻ることはできません。",
+ "確認しました。",
+ "エラーはありません。",
+ "正解です。おそらく。",
+ "そこに存在してはいけません。",
+ "少し待ってください。",
+ "あなたのせいではありません。",
+ "もう一度。",
+ "何かが足りません。"
+];
+
+function begin(){
+ document.getElementById("start").style.opacity=0;
+ setTimeout(()=>document.getElementById("start").remove(),1000);
+ running=true;
+ spawn();
+ requestAnimationFrame(loop);
+}
+
+function spawn(){
+ objects=[];
+ enemies=[];
+ fragments=[];
+ for(let i=0;i<5+level;i++){
+  objects.push({
+   x:Math.random()*W,
+   y:Math.random()*H,
+   r:3+Math.random()*5,
+   type:Math.random()
+  });
+ }
+ for(let i=0;i<Math.min(2+level,8);i++){
+  enemies.push({
+   x:Math.random()*W,y:Math.random()*H,
+   vx:0,vy:0,r:9
+  });
+ }
+ for(let i=0;i<3+level;i++){
+  fragments.push({
+   x:Math.random()*W,y:Math.random()*H,
+   taken:false
+  });
+ }
+}
+
+function say(t,d=2000){
+ message.textContent=t;
+ message.style.opacity=1;
+ clearTimeout(say.timer);
+ say.timer=setTimeout(()=>message.style.opacity=0,d);
+}
+
+function flashScreen(){
+ flash.style.opacity=.8;
+ setTimeout(()=>flash.style.opacity=0,100);
+}
+
+onkeydown=e=>{
+ keys[e.key.toLowerCase()]=true;
+ if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," "].includes(e.key))e.preventDefault();
+ if(e.key==="Escape")say("逃げることはできません。");
+ if(e.key==="Enter"&&running)rotation=(rotation+1)%4;
+};
+onkeyup=e=>keys[e.key.toLowerCase()]=false;
+
+canvas.onmousemove=e=>{
+ mouse.x=e.clientX;mouse.y=e.clientY;
+};
+canvas.onmousedown=()=>mouse.down=true;
+onmouseup=()=>mouse.down=false;
+
+function update(){
+ if(!running)return;
+ frame++;
+ time+=1/60;
+
+ let speed=2.5+Math.min(level*.15,2);
+ let dx=0,dy=0;
+
+ // 操作方向は定期的に回転する
+ let up=keys.w||keys.arrowup;
+ let down=keys.s||keys.arrowdown;
+ let left=keys.a||keys.arrowleft;
+ let right=keys.d||keys.arrowright;
+
+ if(rotation===0){
+  dx=(right?1:0)-(left?1:0);
+  dy=(down?1:0)-(up?1:0);
+ }
+ if(rotation===1){
+  dx=(up?1:0)-(down?1:0);
+  dy=(right?1:0)-(left?1:0);
+ }
+ if(rotation===2){
+  dx=(left?1:0)-(right?1:0);
+  dy=(up?1:0)-(down?1:0);
+ }
+ if(rotation===3){
+  dx=(down?1:0)-(up?1:0);
+  dy=(left?1:0)-(right?1:0);
+ }
+
+ player.vx+=(dx*speed-player.vx)*.18;
+ player.vy+=(dy*speed-player.vy)*.18;
+
+ if(mouse.down){
+  player.vx+=(mouse.x-player.x)*.001;
+  player.vy+=(mouse.y-player.y)*.001;
+ }
+
+ if(keys[" "]){
+  player.vx*=1.08;
+  player.vy*=1.08;
+ }
+
+ player.x+=player.vx;
+ player.y+=player.vy;
+
+ // 壁
+ if(player.x<0||player.x>W||player.y<0||player.y>H){
+  player.x=Math.max(0,Math.min(W,player.x));
+  player.y=Math.max(0,Math.min(H,player.y));
+  player.vx*=-.8;player.vy*=-.8;
+  shake=10;
+  if(Math.random()<.2)say("壁ではありません。");
+ }
+
+ // 操作変更
+ if(frame-lastRotation>600){
+  rotation=(rotation+1)%4;
+  lastRotation=frame;
+  if(Math.random()<.6)say(messages[Math.floor(Math.random()*messages.length)]);
+ }
+
+ // 収集
+ fragments.forEach(f=>{
+  if(!f.taken&&Math.hypot(player.x-f.x,player.y-f.y)<18){
+   f.taken=true;score++;
+   if(score%3===0)say("記録されました。");
+   if(fragments.every(x=>x.taken)){
+    level++;
+    score=0;
+    flashScreen();
+    say("次の階層へ。",3000);
+    spawn();
+    player.x=W/2;player.y=H/2;
+   }
+  }
+ });
+
+ // 敵
+ enemies.forEach(e=>{
+  let a=Math.atan2(player.y-e.y,player.x-e.x);
+  let sp=.7+level*.13;
+  e.vx+=(Math.cos(a)*sp-e.vx)*.025;
+  e.vy+=(Math.sin(a)*sp-e.vy)*.025;
+  e.x+=e.vx;e.y+=e.vy;
+
+  if(Math.hypot(player.x-e.x,player.y-e.y)<player.r+e.r){
+   deaths++;
+   flashScreen();
+   shake=18;
+   player.x=W/2;player.y=H/2;
+   player.vx=player.vy=0;
+   e.x=Math.random()*W;e.y=Math.random()*H;
+   say(messages[Math.floor(Math.random()*messages.length)]);
+  }
+ });
+
+ // 謎の物体
+ objects.forEach(o=>{
+  if(Math.hypot(player.x-o.x,player.y-o.y)<o.r+player.r){
+   if(Math.random()<.025){
+    o.x=Math.random()*W;o.y=Math.random()*H;
+    say("触れないでください。",1000);
+   }
+  }
+ });
+
+ // 粒子
+ if(frame%3===0){
+  particles.push({
+   x:player.x,y:player.y,
+   vx:(Math.random()-.5)*2,
+   vy:(Math.random()-.5)*2,
+   life:30
+  });
+ }
+ particles.forEach(p=>{
+  p.x+=p.vx;p.y+=p.vy;p.life--;
+ });
+ particles=particles.filter(p=>p.life>0);
+
+ // 突然のイベント
+ if(frame%1300===0){
+  flashScreen();
+  say("...",2500);
+  rotation=(rotation+2)%4;
+ }
+ if(frame%2300===0){
+  say("あなたはここに何をしに来たのですか？",3000);
+ }
+ if(frame%3100===0){
+  enemies.push({x:0,y:0,vx:0,vy:0,r:15});
+ }
+}
+
+function draw(){
+ ctx.clearRect(0,0,W,H);
+ ctx.save();
+
+ if(shake>0){
+  ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+  shake*=.9;
+ }
+
+ // 背景グリッド
+ ctx.strokeStyle="#171a20";
+ ctx.lineWidth=1;
+ for(let x=0;x<W;x+=50){
+  ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();
+ }
+ for(let y=0;y<H;y+=50){
+  ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();
+ }
+
+ // 中央の謎の円
+ ctx.strokeStyle="#262c36";
+ ctx.beginPath();
+ ctx.arc(W/2,H/2,80+Math.sin(frame*.02)*8,0,Math.PI*2);
+ ctx.stroke();
+
+ // 物体
+ objects.forEach(o=>{
+  ctx.fillStyle=o.type>.5?"#363f50":"#5b465c";
+  ctx.beginPath();ctx.arc(o.x,o.y,o.r,0,Math.PI*2);ctx.fill();
+ });
+
+ // 収集対象
+ fragments.forEach(f=>{
+  if(f.taken)return;
+  ctx.save();
+  ctx.translate(f.x,f.y);
+  ctx.rotate(frame*.01);
+  ctx.strokeStyle="#d4d6d8";
+  ctx.lineWidth=1;
+  ctx.strokeRect(-5,-5,10,10);
+  ctx.restore();
+ });
+
+ // 敵
+ enemies.forEach(e=>{
+  ctx.fillStyle="#e34b62";
+  ctx.shadowColor="#e34b62";
+  ctx.shadowBlur=15;
+  ctx.beginPath();ctx.arc(e.x,e.y,e.r,0,Math.PI*2);ctx.fill();
+  ctx.shadowBlur=0;
+ });
+
+ // 軌跡
+ particles.forEach(p=>{
+  ctx.globalAlpha=p.life/30;
+  ctx.fillStyle="#aaa";
+  ctx.fillRect(p.x,p.y,2,2);
+ });
+ ctx.globalAlpha=1;
+
+ // プレイヤー
+ ctx.shadowColor="#fff";
+ ctx.shadowBlur=20;
+ ctx.fillStyle="#fff";
+ ctx.beginPath();
+ ctx.arc(player.x,player.y,player.r,0,Math.PI*2);
+ ctx.fill();
+ ctx.shadowBlur=0;
+
+ ctx.restore();
+
+ status.textContent=
+ "LEVEL : "+String(level).padStart(3,"0")+
+ "\nSIGNAL : "+["NORMAL","REVERSED","UNKNOWN","INVERTED"][rotation];
+
+ counter.textContent=
+ "ERROR "+String(deaths).padStart(4,"0")+
+ "　/　"+Math.floor(time);
+}
+
+function loop(){
+ if(!running)return;
+ update();draw();
+ requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
